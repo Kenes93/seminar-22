@@ -1,0 +1,41 @@
+services:
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server@sha256:b0cd5490eefff30b40dcd47f7249a7d7211136908f73fe440a2a86b35a22b23b
+    command: -m /models/gemma-4-E2B_q4_0-it.gguf
+    volumes:
+      - ./models:/models
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 5s
+      start_period: 10m
+    restart: unless-stopped
+
+  app:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    # Значения берутся из переменных окружения при `docker compose up`, иначе — по умолчанию.
+    # Модель из контейнера app доступна по http://llm:8080/v1, а не по localhost.
+    environment:
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-40}
+      LLM_RETRIES: ${LLM_RETRIES:-1}
+      REQUEST_DEADLINE: ${REQUEST_DEADLINE:-90}
+      MAX_INFLIGHT: ${MAX_INFLIGHT:-4}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-600}
+      STEP_DELAY: ${STEP_DELAY:-0}
+      TOOL_FAIL: ${TOOL_FAIL:-0}
+    volumes:
+      - ./state:/srv/state          # журнал, чекпоинты, статусы обращений — переживают перезапуск
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "/srv/.venv/bin/python", "-c",
+             "import urllib.request as u; u.urlopen('http://localhost:8000/ready')"]
+      interval: 5s
+    depends_on:
+      llm:
+        condition: service_healthy
+    stop_grace_period: 40s

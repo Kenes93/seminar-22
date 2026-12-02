@@ -1,0 +1,10 @@
+[project]
+name = "resume-screen"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165",
+    "uvicorn>=0.54",
+    "openai>=3.59",
+    "pyyaml>=6.0",
+]
