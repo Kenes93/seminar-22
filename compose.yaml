@@ -18,8 +18,8 @@ services:
       - path: .env
         required: false
     # Значения берутся из переменных окружения при `docker compose up`, иначе — по умолчанию.
-    # Модель из контейнера app доступна по http://llm:8080/v1, а не по localhost.
     environment:
+      KZ_MODEL_URL: http://llm:8080/v1   # адрес модели из контейнера app
       LLM_TIMEOUT: ${LLM_TIMEOUT:-40}
       LLM_RETRIES: ${LLM_RETRIES:-1}
       REQUEST_DEADLINE: ${REQUEST_DEADLINE:-90}
@@ -29,6 +29,8 @@ services:
       TOOL_FAIL: ${TOOL_FAIL:-0}
     volumes:
       - ./state:/srv/state          # журнал, чекпоинты, статусы обращений — переживают перезапуск
+      - ./config:/srv/config:ro     # providers.yaml, policy.yaml — правка без пересборки
+      - ./data:/srv/data:ro         # справочник инструмента
     ports:
       - "8000:8000"
     healthcheck:
