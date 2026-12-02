@@ -34,9 +34,9 @@
    а не `curl`.
 2. Установить Docker Desktop, uv и git. Docker Desktop должен быть запущен.
 3. Скачать репозиторий семинара **https://github.com/jamber751/seminar-22**: **Code → Download ZIP**,
-   распаковать по короткому пути (`C:\dev\seminar-22`). Сразу сделать его своим репозиторием:
+   распаковать по короткому пути (`C:\dev\seminar-22-main`). Сразу сделать его своим репозиторием:
    ```powershell
-   cd C:\dev\seminar-22
+   cd C:\dev\seminar-22-main
    git init; git add .; git commit -m "старт"
    ```
    и запушить на GitHub (можно приватный, с доступом преподавателю).
