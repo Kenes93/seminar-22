@@ -387,7 +387,7 @@ Windows может грузить модель минутами.
 | К25 | Поменять одну цифру `sha256` в `models.yaml`, `docker compose up -d` | модель не стартует, в логе — несовпадение `sha256` |
 | К26 | Поменять строку кода, `docker compose build --progress=plain app`; потом `uv add` любой пакет и снова собрать | после правки кода шаг `uv sync` — `CACHED`; после `uv add` — выполняется заново |
 | К27 | `docker ps` | порты 8000 и 8080 — только `127.0.0.1:...`; если 8000 открыт наружу — запрос без ключа получает 401 |
-| К28 | `git log -p --all -S gsk_` и `git ls-files state` | оба пусто |
+| К28 | `git log -p --all -G "gsk_[A-Za-z0-9]{20}"` и `git ls-files state` | оба пусто |
 
 Ловушка: если ассистент добавит в `pyproject.toml` раздел `[build-system]`, шаг `uv sync --frozen` до
 `COPY . .` упадёт — нужен флаг `--no-install-project`.
