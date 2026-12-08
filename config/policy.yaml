@@ -1,0 +1,23 @@
+# МФО «Алтын Кредит». Запрет по умолчанию: клиента нет в списке — отказ.
+# regions — куда можно отправлять данные этого клиента.
+# commercial — коммерческое использование: провайдер с лицензией *-nc не допускается.
+# kz_hosts — хосты, которым разрешено объявлять region: KZ в providers.yaml.
+# Локальные адреса (localhost, 127.0.0.1, ::1) доверенные всегда.
+# kz_hosts:
+#   - llm.altyn.kz
+clients:
+  mfo-almaty:        # заявки граждан РК: ИИН, доход, возраст — за границу нельзя
+    regions: [KZ]
+    commercial: true
+
+  mfo-demo:          # демо-стенд, заявки обезличены — заграница разрешена
+    regions: [KZ, US]
+    commercial: true
+
+  edtech-demo:       # учебные данные, ограничений нет
+    regions: [KZ, US]
+    commercial: false
+   
+  mfo-shymkent:      # новый клиент, добавлен без перезапуска сервиса
+    regions: [KZ]
+    commercial: true

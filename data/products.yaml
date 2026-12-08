@@ -1,0 +1,25 @@
+# МФО «Алтын Кредит», вымышленные данные. Суммы в тенге, ставка в месяц.
+products:
+  - code: express
+    name: Экспресс
+    min_income: 100000
+    max_amount: 300000
+    rate_month: 0.04
+    terms_months: [3, 6]
+  - code: standard
+    name: Стандарт
+    min_income: 250000
+    max_amount: 1500000
+    rate_month: 0.028
+    terms_months: [6, 12, 24]
+  - code: auto
+    name: Под залог авто
+    min_income: 400000
+    max_amount: 5000000
+    rate_month: 0.021
+    terms_months: [12, 24, 36]
+
+rules:
+  max_payment_share: 0.5   # платёж не больше половины дохода
+  min_age: 21
+  max_age: 63
