@@ -8,7 +8,11 @@ services:
     image: altyn-credit-app
     command: [".venv/bin/python", "-m", "scripts.get_model", "gemma-4-e2b", "--verify-only"]
     volumes:
-      - ./models:/srv/models:ro   # только чтение: проверке незачем писать
+      - ./models:/srv/models:ro       # только чтение: проверке незачем писать
+      # models.yaml обязательно томом, а не копией из образа: иначе правка
+      # ожидаемого хеша на хосте не видна контейнеру до пересборки, и
+      # проверка подтверждает хеш, которого в файле уже нет.
+      - ./models.yaml:/srv/models.yaml:ro
     restart: "no"                 # разовая проверка, а не служба
 
   llm:
