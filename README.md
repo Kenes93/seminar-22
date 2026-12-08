@@ -57,6 +57,13 @@ uv run python -m scripts.get_model gemma-4-e2b
 Проверить: `docker ps`, в колонке портов должно быть `127.0.0.1:8000->8000/tcp`.
 Остановка: `docker compose down`.
 
+Если 8000 или 8080 на машине заняты (`Bind for 127.0.0.1:8080 failed: port is
+already allocated`), номера задаются переменными — адрес остаётся локальным:
+
+```bash
+APP_PORT=8001 LLM_PORT=8081 docker compose up -d
+```
+
 ### Вариант Б. Локально: uv и ollama
 
 Нужны `uv`, `ollama` и файл модели.

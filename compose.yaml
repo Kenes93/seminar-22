@@ -17,7 +17,9 @@ services:
     volumes:
       - ./models:/models
     ports:
-      - "127.0.0.1:8080:8080"
+      # Адрес жёстко локальный, номер порта — переменная: на машине разработки
+      # 8000 и 8080 уже заняты другими проектами.
+      - "127.0.0.1:${LLM_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
       interval: 5s
@@ -50,7 +52,7 @@ services:
       - ./config:/srv/config:ro     # providers.yaml, policy.yaml — правка без пересборки
       - ./data:/srv/data:ro         # справочник инструмента
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
     healthcheck:
       test: ["CMD", "/srv/.venv/bin/python", "-c",
              "import urllib.request as u; u.urlopen('http://localhost:8000/ready')"]
