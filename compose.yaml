@@ -1,19 +1,37 @@
 services:
+  # Отпечаток файла модели сверяется при каждом запуске, а не только при
+  # скачивании: недокачанный или подменённый GGUF поднимается молча и
+  # выглядит как «модель странно отвечает». Хеш берётся из models.yaml —
+  # второго места, где его можно забыть поправить, быть не должно.
+  model-check:
+    build: .
+    image: altyn-credit-app
+    command: [".venv/bin/python", "-m", "scripts.get_model", "gemma-4-e2b", "--verify-only"]
+    volumes:
+      - ./models:/srv/models:ro   # только чтение: проверке незачем писать
+    restart: "no"                 # разовая проверка, а не служба
+
   llm:
     image: ghcr.io/ggml-org/llama.cpp:server@sha256:b0cd5490eefff30b40dcd47f7249a7d7211136908f73fe440a2a86b35a22b23b
     command: -m /models/gemma-4-E2B_q4_0-it.gguf
     volumes:
       - ./models:/models
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
       interval: 5s
       start_period: 10m
     restart: unless-stopped
+    depends_on:
+      # Модель не стартует, пока отпечаток файла не сошёлся: условие
+      # service_completed_successfully означает «вышел с кодом 0».
+      model-check:
+        condition: service_completed_successfully
 
   app:
     build: .
+    image: altyn-credit-app
     env_file:
       - path: .env
         required: false
@@ -22,7 +40,7 @@ services:
       KZ_MODEL_URL: http://llm:8080/v1   # адрес модели из контейнера app
       LLM_TIMEOUT: ${LLM_TIMEOUT:-40}
       LLM_RETRIES: ${LLM_RETRIES:-1}
-      REQUEST_DEADLINE: ${REQUEST_DEADLINE:-90}
+      REQUEST_DEADLINE: ${REQUEST_DEADLINE:-30}
       MAX_INFLIGHT: ${MAX_INFLIGHT:-4}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-600}
       STEP_DELAY: ${STEP_DELAY:-0}
@@ -32,7 +50,7 @@ services:
       - ./config:/srv/config:ro     # providers.yaml, policy.yaml — правка без пересборки
       - ./data:/srv/data:ro         # справочник инструмента
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     healthcheck:
       test: ["CMD", "/srv/.venv/bin/python", "-c",
              "import urllib.request as u; u.urlopen('http://localhost:8000/ready')"]
@@ -40,4 +58,8 @@ services:
     depends_on:
       llm:
         condition: service_healthy
-    stop_grace_period: 40s
+    security_opt:
+      - no-new-privileges:true
+    # Три числа согласованы: REQUEST_DEADLINE (30) < timeout-graceful-shutdown
+    # (35, в Dockerfile) < stop_grace_period (45). Меняешь одно — пересчитай все.
+    stop_grace_period: 45s
