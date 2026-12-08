@@ -13,7 +13,12 @@ services:
 
   llm:
     image: ghcr.io/ggml-org/llama.cpp:server@sha256:b0cd5490eefff30b40dcd47f7249a7d7211136908f73fe440a2a86b35a22b23b
-    command: -m /models/gemma-4-E2B_q4_0-it.gguf
+    # Контекст ограничен намеренно. По умолчанию llama.cpp берёт его из модели —
+    # 87808 токенов на слот при 4 слотах, и KV-кеш такого размера не влезает в
+    # память Docker: контейнер убивают по OOM (ExitCode 137, OOMKilled=true).
+    # Нам нужно 4096 на слот: промпт со справочником ~1500 токенов плюс ответ
+    # до LLM_MAX_TOKENS (600). Слотов 4 — столько же, сколько MAX_INFLIGHT.
+    command: -m /models/gemma-4-E2B_q4_0-it.gguf -c 16384 --parallel 4
     volumes:
       - ./models:/models
     ports:
