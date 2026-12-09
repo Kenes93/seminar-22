@@ -11,4 +11,9 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=3.1.3",
     "aiosqlite>=0.22.1",
     "httpx>=0.29.0",
+    "presidio-analyzer>=2.2.366",
+    "ru-core-news-sm",
 ]
+
+[tool.uv.sources]
+ru-core-news-sm = { url = "https://github.com/explosion/spacy-models/releases/download/ru_core_news_sm-3.8.0/ru_core_news_sm-3.8.0-py3-none-any.whl" }

@@ -48,7 +48,10 @@ class State(TypedDict, total=False):
     products: list[dict]
     rules: dict
     missing: list[str]
-    candidates: list[str]
+    candidates: dict[str, str]
+    anon_text: str
+    anon_map: dict
+    anon_error: str
     blocked: str
     rejected: str
     draft: dict
@@ -71,9 +74,12 @@ async def pause():
         await asyncio.sleep(STEP_DELAY)
 
 
-def build_prompt(s: State) -> str:
-    """Справочник уходит модели текстом: сама она его не запрашивает."""
-    lines = [f"Заявка клиента {s['client']}:", s["text"], ""]
+def build_prompt(s: State, text: str) -> str:
+    """Справочник уходит модели текстом: сама она его не запрашивает.
+
+    Текст передаётся отдельно: за границу уходит обезличенный вариант.
+    """
+    lines = [f"Заявка клиента {s['client']}:", text, ""]
     if s.get("products"):
         lines.append("Справочник продуктов МФО:")
         for p in s["products"]:
@@ -147,6 +153,13 @@ def business_errors(d: dict, s: State) -> list[str]:
                     f"ответ, а не рассуждение")
     if "$" in reason:
         errs.append("в причине остались служебные символы разметки")
+    table = s.get("anon_map") or {}
+    if table:
+        from app import anon
+        left = anon.residue(anon.unmask(reason, table))
+        if left:
+            errs.append(f"метки переписаны и не раскрылись: {left[:2]}; "
+                        f"вставляй их в текст ровно как в заявке")
     return errs
 
 
@@ -165,14 +178,36 @@ async def policy(s: State) -> dict:
     """Кому можно отдать данные этого клиента. Запрет по умолчанию."""
     await pause()
     try:
-        names, why = allowed(s["client"], providers(), clients())
+        cand, why = allowed(s["client"], providers(), clients())
     except UnknownClient as e:
-        names, why = [], str(e)
-    journal.write(s["id"], "policy", "ok" if names else "blocked",
-                  client=s["client"], candidates=names, rejected=why)
-    if not names:
-        return {"candidates": [], "blocked": why}
-    return {"candidates": names, "blocked": ""}
+        cand, why = {}, str(e)
+    journal.write(s["id"], "policy", "ok" if cand else "blocked",
+                  client=s["client"], candidates=cand, rejected=why)
+    if not cand:
+        return {"candidates": {}, "blocked": why}
+    return {"candidates": cand, "blocked": ""}
+
+
+async def anonymize(s: State) -> dict:
+    """Обезличить текст, если клиенту разрешена обезличенная заграница.
+
+    Движок и spaCy-модель грузятся здесь, а не при старте сервиса:
+    клиентам без anonymized они не нужны. Любая ошибка — состояние,
+    а не исключение: обращение должно дойти до KZ-провайдера, просто
+    без заграницы в резерве.
+    """
+    await pause()
+    if "anonymized" not in (s.get("candidates") or {}).values():
+        return {}
+    try:
+        from app import anon          # импорт здесь: нет Presidio — нет заграницы
+        text, table = anon.apply(s["text"])
+    except (Exception, SystemExit) as e:   # sys.exit внутри spaCy — тоже отказ
+        journal.write(s["id"], "anonymize", type(e).__name__,
+                      error=str(e)[:200])
+        return {"anon_error": f"{type(e).__name__}: {e}"}
+    journal.write(s["id"], "anonymize", "ok", labels=sorted(table))
+    return {"anon_text": text, "anon_map": table, "anon_error": ""}
 
 
 async def llm(s: State) -> dict:
@@ -184,7 +219,7 @@ async def llm(s: State) -> dict:
     """
     await pause()
     attempt = s.get("tries", 0) + 1
-    why, last = "", None
+    why, last, need = "", None, []
     for name in s["candidates"]:
         provs = providers()
         try:
@@ -195,6 +230,20 @@ async def llm(s: State) -> dict:
             journal.write(s["id"], "policy", "blocked", client=s["client"],
                           provider=name, attempt=attempt, rejected=why)
             continue
+        body = s["text"]
+        if ok[name] != "raw":
+            body = s.get("anon_text") or ""
+            if not body:
+                why_anon = s.get("anon_error") or "анонимизатор не готов"
+                need.append(f"{name}: разрешён только обезличенный текст, "
+                            f"{why_anon}")
+                journal.write(s["id"], "llm", "need_anonymizer",
+                              provider=name, attempt=attempt,
+                              mode=ok[name], error=why_anon[:200])
+                continue
+            journal.write(s["id"], "llm", "sent_abroad", provider=name,
+                          region=provs[name].get("region"), attempt=attempt,
+                          text=body)
         for shot in range(1, 2 + LLM_RETRIES):
             left = remaining(s)
             if left < MIN_SHOT:
@@ -202,7 +251,7 @@ async def llm(s: State) -> dict:
                               attempt=attempt, shot=shot, left=round(left, 2))
                 raise Deadline("дедлайн запроса истёк до ответа модели")
             try:
-                draft = await ask(s["id"], name, provs[name], build_prompt(s),
+                draft = await ask(s["id"], name, provs[name], build_prompt(s, body),
                                   attempt, min(LLM_TIMEOUT, left), shot)
             except Truncated:
                 raise             # обрезанный ответ — это 502, резерв не поможет
@@ -216,6 +265,8 @@ async def llm(s: State) -> dict:
                 continue
             return {"draft": draft}
     if last is None:
+        if need:
+            return {"blocked": "; ".join(need)}
         return {"blocked": "перед попыткой политика не разрешила ни одного "
                            f"провайдера: {why}"}
     if isinstance(last, BadRequestError):
@@ -238,7 +289,19 @@ async def answer(s: State) -> dict:
     """Код дописывает то, что модели не доверяем: платёж и missing."""
     await pause()
     d = dict(s.get("draft") or {})
+    table = s.get("anon_map") or {}
+    left = []
+    if table:
+        from app import anon
+        d = anon.unmask(d, table)
+        left = anon.residue(d.get("reason", ""))
+        if left:
+            # Повторы не помогли: клиенту нельзя отдать текст с мусором.
+            d["reason"] = anon.scrub(d["reason"])
+            journal.write(s["id"], "answer", "residue", found=left[:3])
     missing = list(s.get("missing") or [])
+    if left:
+        missing.append("часть обезличенных данных не удалось вернуть в текст")
     if not s.get("products"):
         # Справочника нет — ни продукт, ни ставку называть нельзя.
         d["product"], d["decision"] = "none", "need_docs"
@@ -257,7 +320,7 @@ async def answer(s: State) -> dict:
 
 def after_policy(s: State) -> str:
     """Политика никого не разрешила — обращение дальше не идёт."""
-    return END if s.get("blocked") else "llm"
+    return END if s.get("blocked") else "anonymize"
 
 
 def after_validate(s: State) -> str:
@@ -277,11 +340,14 @@ def build() -> StateGraph:
     no_tracing()
     g = StateGraph(State)
     for name, fn in (("load_context", load_context), ("policy", policy),
-                     ("llm", llm), ("validate", validate), ("answer", answer)):
+                     ("anonymize", anonymize), ("llm", llm),
+                     ("validate", validate), ("answer", answer)):
         g.add_node(name, fn)
     g.set_entry_point("load_context")
     g.add_edge("load_context", "policy")
-    g.add_conditional_edges("policy", after_policy, {"llm": "llm", END: END})
+    g.add_conditional_edges("policy", after_policy,
+                            {"anonymize": "anonymize", END: END})
+    g.add_edge("anonymize", "llm")
     g.add_conditional_edges("llm", after_llm,
                             {"validate": "validate", END: END})
     g.add_conditional_edges("validate", after_validate,

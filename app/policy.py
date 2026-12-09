@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 import yaml
 
 CONFIG = Path(os.getenv("KZ_CONFIG_DIR", "config"))
-REQUIRED = ("regions", "commercial")
+REQUIRED = ("commercial",)
 
 
 class PolicyError(Exception):
@@ -85,6 +85,39 @@ def noncommercial(license: str) -> bool:
     return "-nc" in (license or "").lower()
 
 
+def region_list(value, path, client: str, key: str) -> list[str]:
+    """Список регионов из политики. regions: KZ строкой — это не список."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise PolicyError(f"{path}: клиент {client}: {key}: ожидался список "
+                          f"регионов в скобках, а не {type(value).__name__} "
+                          f"({value!r}); напишите {key}: [{value}]")
+    return [up(r) for r in value]
+
+
+def scope(rule: dict, client: str) -> tuple[list[str], list[str]]:
+    """Куда клиенту можно сырые данные и куда только обезличенные.
+
+    regions — старое имя для raw. Оба ключа сразу допустимы только
+    если совпадают: тихо выбрать один значит однажды отправить данные
+    туда, где в конфиге написано «нельзя».
+    """
+    path = CONFIG / "policy.yaml"
+    old = region_list(rule.get("regions"), path, client, "regions")
+    new = region_list(rule.get("raw"), path, client, "raw")
+    if "regions" in rule and "raw" in rule and old != new:
+        raise PolicyError(f"{path}: клиент {client}: regions {old} и raw {new} "
+                          f"противоречат друг другу; regions — старое имя для "
+                          f"raw, оставьте один ключ")
+    raw = new if "raw" in rule else old
+    anon = region_list(rule.get("anonymized"), path, client, "anonymized")
+    if not raw and not anon:
+        raise PolicyError(f"{path}: клиент {client}: не задано ни raw, ни "
+                          f"anonymized — обращению некуда идти")
+    return raw, anon
+
+
 def clients() -> dict:
     """Политика с диска. Читается при каждом обращении: правка без пересборки."""
     path = CONFIG / "policy.yaml"
@@ -103,34 +136,43 @@ def clients() -> dict:
         if absent:
             raise PolicyError(f"{path}: клиент {name}: нет полей "
                               f"{', '.join(absent)} (есть: {', '.join(rule) or '—'})")
-        if not rule["regions"]:
-            raise PolicyError(f"{path}: клиент {name}: regions пустой")
+        scope(rule, name)
     return rules
 
 
-def allowed(client: str, provs: dict, rules: dict) -> tuple[list[str], str]:
-    """Разрешённые провайдеры в порядке конфига и причина отказа остальным."""
+def allowed(client: str, provs: dict, rules: dict) -> tuple[dict[str, str], str]:
+    """Провайдеры клиента и вид данных для каждого, и причина отказа остальным.
+
+    Порядок важен: сначала все, кому данные можно отдать как есть, и только
+    потом те, ради кого текст надо обезличивать. Заграница — резерв.
+    """
     rule = rules.get(client)
     if rule is None:
         raise UnknownClient(f"клиент {client} не указан в policy.yaml")
-    ok, why = [], []
+    raw_regions, anon_regions = scope(rule, client)
+    plain, anon, why = {}, {}, []
     trusted = kz_hosts()
-    regions = [up(r) for r in rule["regions"]]
     for name, p in provs.items():
         bad = kz_mismatch(p, trusted)
         if bad:
             why.append(f"{name}: {bad}")
             continue
-        if up(p.get("region")) not in regions:
+        region = up(p.get("region"))
+        if region in raw_regions:
+            mode = "raw"
+        elif region in anon_regions:
+            mode = "anonymized"
+        else:
             why.append(f"{name}: регион {p.get('region')} не разрешён клиенту "
-                       f"{client} (разрешены {', '.join(rule['regions'])})")
+                       f"{client} (как есть: {', '.join(raw_regions) or '—'}; "
+                       f"обезличенно: {', '.join(anon_regions) or '—'})")
             continue
         if rule["commercial"] and noncommercial(p.get("license", "")):
             why.append(f"{name}: лицензия {p.get('license')} запрещает "
                        f"коммерческое использование")
             continue
-        ok.append(name)
-    return ok, "; ".join(why)
+        (plain if mode == "raw" else anon)[name] = mode
+    return plain | anon, "; ".join(why)
 
 
 if __name__ == "__main__":          # самопроверка: uv run python -m app.policy
@@ -138,7 +180,9 @@ if __name__ == "__main__":          # самопроверка: uv run python -m
 
     provs, rules = providers(), clients()
     for name in rules:
-        print(name, "→", allowed(name, provs, rules))
+        cand, why = allowed(name, provs, rules)
+        print(f"{name}: " + (", ".join(f"{p}→{m}" for p, m in cand.items()) or "—")
+              + (f"   отказано: {why}" if why else ""))
     try:
         allowed("нет-такого", provs, rules)
     except UnknownClient as e:

@@ -46,7 +46,6 @@ def retry_delay(e: Exception) -> float:
         return min(float(headers.get("retry-after", RETRY_PAUSE)), RETRY_PAUSE * 3)
     except (TypeError, ValueError):
         return RETRY_PAUSE
-    
 
 
 async def ask(id: str, name: str, p: dict, prompt: str, attempt: int,
