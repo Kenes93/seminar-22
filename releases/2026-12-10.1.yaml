@@ -2,11 +2,11 @@
 id: "2026-12-10.1"
 
 # Точное имя, без latest: под latest провайдер в любой день подменит модель.
-model: openai/gpt-oss-20b
+model: mistral-small-latest
 
 # Дата снятия модели со страницы провайдера. Groq её для gpt-oss-20b не объявил,
 # поэтому здесь дата пересмотра выбора — ровно через полгода.
-retire_by: 2027-06-10
+retire_by: 2026-12-20
 
 prompt: prompts/check.v1.md
 prompt_sha256: "33a22b8355c6dd6ed0800e487f25ef5b0f38ab71b84dbd37cdf46e44b036a8c2"
