@@ -1,0 +1,21 @@
+# Нарочно плохой релиз для приёмки К4: лимит ответа заведомо мал.
+# Структурно он исправен — release check его пропускает, и это правильно:
+# проверка ловит подмену файлов и устаревшую модель, а не качество ответов.
+# Такой релиз ловится уже на обращении: 502 и level ERROR в трассе.
+id: "2026-12-18.1"
+
+model: openai/gpt-oss-20b
+provider: groq
+
+retire_by: 2027-06-10
+
+prompt: prompts/check.v1.md
+prompt_sha256: "33a22b8355c6dd6ed0800e487f25ef5b0f38ab71b84dbd37cdf46e44b036a8c2"
+
+catalog: data/products.yaml
+catalog_sha256: "c1dc175b0de5ef794dcb19af1ffef8a7a431396949e41c7290fe5b65747559db"
+
+params:
+  temperature: 0
+  reasoning_effort: low
+  max_tokens: 30     # ответ по схеме требует 250-530 токенов: будет обрезан

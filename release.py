@@ -102,6 +102,19 @@ def problems(r: dict, number: str) -> list[str]:
     return bad
 
 
+def verify(number: str) -> dict:
+    """Релиз для работы: загрузить и проверить. Непригодный — исключение.
+
+    Та же проверка, что в CI, но результат нужен не кодом выхода, а
+    исключением: сервис обязан не стартовать, а не напечатать строку.
+    """
+    r = load(number)
+    bad = problems(r, number)
+    if bad:
+        raise ReleaseError(f"релиз {number}: " + "; ".join(bad))
+    return r
+
+
 def check() -> int:
     """Проверить каждый файл в releases/. Код выхода: 0 — всё в порядке, 1 — нет."""
     if not RELEASES.is_dir():

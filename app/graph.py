@@ -14,7 +14,7 @@ from langgraph.graph import END, StateGraph
 from openai import BadRequestError
 
 from app import applicant, catalog, journal
-from app.config import providers
+from app.config import providers, release
 from app.llm import TIMEOUT as LLM_TIMEOUT
 from app.llm import Truncated, ask, retry_delay, transient
 from app.policy import UnknownClient, allowed, clients, no_tracing
@@ -54,7 +54,10 @@ class State(TypedDict, total=False):
     anon_error: str
     blocked: str
     rejected: str
+    broken: str
     draft: dict
+    rel: dict
+    release: str
     bad: list[str]
     tries: int
     result: dict
@@ -219,6 +222,9 @@ async def llm(s: State) -> dict:
     """
     await pause()
     attempt = s.get("tries", 0) + 1
+    # Релиз кладёт в состояние сервис. Своё чтение — для прогонов без него
+    # (самопроверка графа) и для старых чекпоинтов, созданных до релизов.
+    rel = s.get("rel") or release(s.get("client", ""))
     why, last, need = "", None, []
     for name in s["candidates"]:
         provs = providers()
@@ -251,10 +257,16 @@ async def llm(s: State) -> dict:
                               attempt=attempt, shot=shot, left=round(left, 2))
                 raise Deadline("дедлайн запроса истёк до ответа модели")
             try:
-                draft = await ask(s["id"], name, provs[name], build_prompt(s, body),
-                                  attempt, min(LLM_TIMEOUT, left), shot)
-            except Truncated:
-                raise             # обрезанный ответ — это 502, резерв не поможет
+                draft = await ask(s["id"], name, provs[name], rel,
+                                  build_prompt(s, body), attempt,
+                                  min(LLM_TIMEOUT, left), shot)
+            except Truncated as e:
+                # Ответ не по схеме. Ни повтор, ни резервный провайдер не
+                # помогут: дело не в сети, а в самом ответе. Возвращаем
+                # состоянием, а не исключением, иначе обращение остаётся в
+                # чекпоинте незавершённым и обработчик очереди повторяет его
+                # бесконечно, каждый раз с тем же исходом.
+                return {"broken": str(e), "release": rel["id"]}
             except Exception as e:
                 last = e
                 if not transient(e) or shot > LLM_RETRIES:
@@ -263,7 +275,7 @@ async def llm(s: State) -> dict:
                 if delay:
                     await asyncio.sleep(delay)
                 continue
-            return {"draft": draft}
+            return {"draft": draft, "release": rel["id"]}
     if last is None:
         if need:
             return {"blocked": "; ".join(need)}
@@ -331,7 +343,7 @@ def after_validate(s: State) -> str:
 
 def after_llm(s: State) -> str:
     """Нет черновика — проверять нечего: политика или отказ провайдера."""
-    if s.get("blocked") or s.get("rejected"):
+    if s.get("blocked") or s.get("rejected") or s.get("broken"):
         return END
     return "validate"
 

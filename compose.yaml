@@ -21,7 +21,8 @@ services:
     # 87808 токенов на слот при 4 слотах, и KV-кеш такого размера не влезает в
     # память Docker: контейнер убивают по OOM (ExitCode 137, OOMKilled=true).
     # Нам нужно 4096 на слот: промпт со справочником ~1500 токенов плюс ответ
-    # до LLM_MAX_TOKENS (600). Слотов 4 — столько же, сколько MAX_INFLIGHT.
+    # до params.max_tokens из релиза (500). Слотов 4 — столько же,
+    # сколько MAX_INFLIGHT.
     command: -m /models/gemma-4-E2B_q4_0-it.gguf -c 16384 --parallel 4
     volumes:
       - ./models:/models
@@ -49,11 +50,15 @@ services:
     # Значения берутся из переменных окружения при `docker compose up`, иначе — по умолчанию.
     environment:
       KZ_MODEL_URL: http://llm:8080/v1   # адрес модели из контейнера app
+      # Трассы: без обоих ключей трассировка молча выключена.
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://us.cloud.langfuse.com}
+      LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-dev}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-40}
       LLM_RETRIES: ${LLM_RETRIES:-1}
       REQUEST_DEADLINE: ${REQUEST_DEADLINE:-30}
       MAX_INFLIGHT: ${MAX_INFLIGHT:-4}
-      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-600}
       STEP_DELAY: ${STEP_DELAY:-0}
       TOOL_FAIL: ${TOOL_FAIL:-0}
     volumes:
