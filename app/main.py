@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import os
 import time
-import uuid
 from contextlib import asynccontextmanager, suppress
 
 
@@ -13,8 +12,9 @@ from fastapi.responses import JSONResponse
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from pydantic import BaseModel
 
-from app import journal, policy, worker
-from app.config import providers
+import release
+from app import journal, policy, trace, worker
+from app.config import providers, release as release_for, rollout
 from app.graph import Deadline, Unavailable, build
 from app.llm import Truncated
 
@@ -48,6 +48,10 @@ async def lifespan(app: FastAPI):
     policy.clients()        # битая политика — сервис не стартует
     providers()             # нет ни одного провайдера — тоже
     policy.check_regions(providers())   # ярлык region: KZ должен совпадать с адресом
+    plan = rollout()
+    for number in (plan["stable"], plan.get("candidate")):
+        if number:
+            release.verify(str(number))   # плохой релиз — сервис не стартует
     async with AsyncSqliteSaver.from_conn_string(f"{STATE}/checkpoints.sqlite") as saver:
         RUNTIME["graph"] = build().compile(checkpointer=saver)
         queue = asyncio.create_task(
@@ -60,6 +64,9 @@ async def lifespan(app: FastAPI):
             queue.cancel()
             with suppress(asyncio.CancelledError):
                 await queue
+            # Фоновая отправка в Langfuse идёт пачками: без этого последние
+            # трассы умрут вместе с процессом.
+            trace.flush()
     RUNTIME.clear()
 
 
@@ -96,12 +103,17 @@ def reply(id: str, snap):
     if snap.values.get("blocked"):
         return JSONResponse({"id": id, "status": "blocked",
                              "error": snap.values["blocked"]}, status_code=451)
+    if snap.values.get("broken"):
+        return JSONResponse({"id": id, "release": snap.values.get("release", ""),
+                             "status": "failed", "error": snap.values["broken"]},
+                            status_code=502)
     if snap.values.get("rejected"):
         return JSONResponse({"id": id, "status": "rejected",
                              "error": snap.values["rejected"]}, status_code=422)
     done = snap.values.get("result")
     if done:
-        return {"id": id, "status": "done", "result": done}
+        return {"id": id, "status": "done",
+                "release": snap.values.get("release", ""), "result": done}
     if snap.next:
         # Прогон не завершён: LangGraph знает, с какого узла продолжать.
         # running было бы ложью: над обращением сейчас никто не работает.
@@ -128,14 +140,15 @@ async def check(req: Application,
         # Запрет по умолчанию. id не выдаём и в журнал не пишем.
         return JSONResponse({"error": f"клиент {req.client} не указан в policy.yaml"},
                             status_code=403)
+    rel = release_for(req.client)
     if key is None:
-        id = uuid.uuid4().hex[:6]
+        id = trace.new_id()
     else:
         if not key.strip() or len(key) > IDEM_MAX:
             return JSONResponse(
                 {"error": f"Idempotency-Key: ожидалась непустая строка "
                           f"до {IDEM_MAX} символов"}, status_code=400)
-        id = idem_id(req.client, key)
+        id = trace.new_id(idem_id(req.client, key))
         if id in ACTIVE:
             # Этим обращением уже кто-то занят — другой запрос или обработчик
             # очереди. Второй ainvoke на тот же thread_id испортил бы состояние.
@@ -148,7 +161,8 @@ async def check(req: Application,
             bad = seen.values.get("blocked") or seen.values.get("rejected")
             done = seen.values.get("result")
             if done and not bad:
-                return {"id": id, "result": done}
+                return {"id": id, "release": seen.values.get("release", ""),
+                        "result": done}
             return reply(id, seen)
     if len(ACTIVE) >= MAX_INFLIGHT:
         # Очередь к модели бессмысленна: таймаут считается с момента отправки,
@@ -158,16 +172,21 @@ async def check(req: Application,
                       f"в работе"}, status_code=503, headers={"Retry-After": "5"})
     cfg = {"configurable": {"thread_id": id}}
     # started — точка отсчёта дедлайна: он принадлежит запросу, не графу.
+    # Релиз кладём в состояние: повтор из чекпоинта должен доводиться на том
+    # же релизе, на котором начат, а не на том, что выкачен сейчас.
     start = {"id": id, "client": req.client, "text": req.text,
-             "started": time.monotonic()}
+             "started": time.monotonic(), "rel": rel, "release": rel["id"]}
     ACTIVE.add(id)
     try:
-        out = await asyncio.wait_for(
-            RUNTIME["graph"].ainvoke(start, cfg), timeout=DEADLINE)
-    except Truncated:
-        journal.write(id, "check", "truncated")
-        return JSONResponse({"id": id, "status": "failed",
-                             "error": "ответ модели обрезан"}, status_code=502)
+        with trace.request(id, req.client, rel["id"]):
+            out = await asyncio.wait_for(
+                RUNTIME["graph"].ainvoke(start, cfg), timeout=DEADLINE)
+    except Truncated as e:
+        # Ответ не по схеме: обрезан или отклонён проверкой схемы у провайдера.
+        # Это 502, а не 200 с обрезанным JSON: клиент не должен разбирать мусор.
+        journal.write(id, "check", "truncated", release=rel["id"])
+        return JSONResponse({"id": id, "release": rel["id"], "status": "failed",
+                             "error": str(e)}, status_code=502)
     except (Unavailable, Deadline, asyncio.TimeoutError) as e:
         # Прогон остался незавершённым в чекпоинте: его продолжит обработчик.
         journal.write(id, "check", "queued", reason=type(e).__name__)
@@ -193,12 +212,18 @@ async def check(req: Application,
     if out.get("blocked"):
         return JSONResponse({"id": id, "status": "blocked", "error": out["blocked"]},
                             status_code=451)
+    if out.get("broken"):
+        # Ответ не по схеме: обрезан или отклонён проверкой схемы у провайдера.
+        journal.write(id, "check", "broken", release=out.get("release", ""))
+        return JSONResponse({"id": id, "release": out.get("release", ""),
+                             "status": "failed", "error": out["broken"]},
+                            status_code=502)
     if out.get("rejected"):
         # Провайдер отклонил запрос: повтор не поможет, очередь не нужна.
         journal.write(id, "check", "rejected")
         return JSONResponse({"id": id, "status": "rejected",
                              "error": out["rejected"]}, status_code=422)
-    return {"id": id, "result": out["result"]}
+    return {"id": id, "release": out.get("release", ""), "result": out["result"]}
 
 
 @app.get("/result/{id}")

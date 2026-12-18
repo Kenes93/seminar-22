@@ -78,6 +78,10 @@ async def resume(graph, id: str) -> str:
         # Модель могла отвалиться опять — это нормальный исход, не авария.
         journal.write(id, "worker", type(e).__name__, error=str(e)[:200])
         return type(e).__name__
+    if out.get("broken"):
+        # Окончательный исход: обращение завершено, повторять нечего.
+        journal.write(id, "worker", "broken", error=out["broken"][:200])
+        return "broken"
     if out.get("result"):
         journal.write(id, "worker", "done", decision=out["result"].get("decision"))
         return "done"
