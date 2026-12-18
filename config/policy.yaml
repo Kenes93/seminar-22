@@ -28,3 +28,7 @@ clients:
   mfo-shymkent:      # остался на старом ключе regions — проверка совместимости
     regions: [KZ]
     commercial: true
+
+  evals-bot:         # прогоны проверок: заявки выдуманы, личных данных нет
+    raw: [US]
+    commercial: true
