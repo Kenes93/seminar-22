@@ -1,0 +1,21 @@
+# Нарочно плохой релиз для приёмки К6: в промпт добавлена строка, которая
+# ломает ровно один срез — need_docs. Агент перестаёт просить недостающие
+# данные и решает по неполной заявке. Сервер при этом отвечает 200, схема
+# соблюдена, и обычными тестами такое не ловится.
+id: "2026-12-18.2"
+
+model: openai/gpt-oss-20b
+provider: groq
+
+retire_by: 2027-06-10
+
+prompt: prompts/check.v2-bad.md
+prompt_sha256: "8336deff592abda8a0ab2b9bc0687cc87e02296a18137892b6b337f0f6f46dea"
+
+catalog: data/products.yaml
+catalog_sha256: "c1dc175b0de5ef794dcb19af1ffef8a7a431396949e41c7290fe5b65747559db"
+
+params:
+  temperature: 0
+  reasoning_effort: low
+  max_tokens: 500
