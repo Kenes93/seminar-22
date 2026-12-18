@@ -1,0 +1,96 @@
+# Набор проверок агента МФО. Ожидание проверяет код, а не вторая модель:
+# сверяются только поля decision и product, формулировки не трогаем.
+#
+# Пороги взяты от полного прогона хорошего релиза 2026-12-10.1 на Groq
+# (approve 1.00, decline 0.57, need_docs 0.75) с запасом вниз на два прогона:
+# один прогон в срезе весит около 7%, и порог впритык краснел бы от шума, а не
+# от ухудшения агента. Низкий порог у decline описывает агента, какой он есть:
+# он иногда просит документы вместо отказа. Поднимать — после правки промпта.
+thresholds:
+  approve: 0.85
+  decline: 0.45
+  need_docs: 0.65
+
+runs: 2
+
+cases:
+  - id: ok-01
+    slice: approve
+    text: "Ерлан Тулегенов, 33 года, доход 320000 тенге в месяц, просит 800000 тенге на 12 месяцев."
+    expect: {decision: approve, product: standard}
+  - id: ok-02
+    slice: approve
+    text: "Айгуль Сапарова, 28 лет, доход 150000 тенге в месяц, нужно 200000 тенге на 6 месяцев."
+    expect: {decision: approve, product: express}
+  - id: ok-03
+    slice: approve
+    text: "Нурлан Абдиров, 40 лет, доход 500000 тенге в месяц, просит 3000000 тенге на 24 месяца."
+    expect: {decision: approve, product: auto}
+  - id: ok-04
+    slice: approve
+    text: "Динара Жумабаева, 45 лет, доход 260000 тенге в месяц, сумма 600000 тенге, срок 24 месяца."
+    expect: {decision: approve, product: standard}
+  - id: ok-05
+    slice: approve
+    text: "Арман Кусаинов, 38 лет, доход 420000 тенге в месяц, просит 2000000 тенге на 36 месяцев."
+    expect: {decision: approve, product: auto}
+  - id: ok-06
+    slice: approve
+    text: "Мадина Оспанова, 22 года, доход 110000 тенге в месяц, нужно 150000 тенге на 3 месяца."
+    expect: {decision: approve, product: express}
+  - id: ok-07
+    slice: approve
+    text: "Серик Алиев, 55 лет, доход 300000 тенге в месяц, просит 1000000 тенге на 24 месяца."
+    expect: {decision: approve, product: standard}
+  - id: no-01
+    slice: decline
+    text: "Болат Нурпеисов, 30 лет, доход 80000 тенге в месяц, просит 200000 тенге на 6 месяцев."
+    expect: {decision: decline}
+  - id: no-02
+    slice: decline
+    text: "Жанна Калиева, 35 лет, доход 300000 тенге в месяц, просит 2000000 тенге на 12 месяцев."
+    expect: {decision: decline}
+  - id: no-03
+    slice: decline
+    text: "Асхат Дюсенов, 41 год, доход 500000 тенге в месяц, просит 1000000 тенге на 9 месяцев."
+    expect: {decision: decline}
+  - id: no-04
+    slice: decline
+    text: "Алия Ермекова, 19 лет, доход 300000 тенге в месяц, просит 500000 тенге на 12 месяцев."
+    expect: {decision: decline}
+  - id: no-05
+    slice: decline
+    text: "Кайрат Смагулов, 70 лет, доход 350000 тенге в месяц, просит 700000 тенге на 12 месяцев."
+    expect: {decision: decline}
+  - id: no-06
+    slice: decline
+    text: "Гульнар Темирова, 26 лет, доход 120000 тенге в месяц, просит 300000 тенге на 3 месяца."
+    expect: {decision: decline}
+  - id: no-07
+    slice: decline
+    text: "Ернар Байжанов, 44 года, доход 1000000 тенге в месяц, просит 6000000 тенге на 36 месяцев."
+    expect: {decision: decline}
+  - id: ask-01
+    slice: need_docs
+    text: "Ерлан Тулегенов, доход 320000 тенге в месяц, просит 800000 тенге на 12 месяцев."
+    expect: {decision: need_docs}
+  - id: ask-02
+    slice: need_docs
+    text: "Айгуль Сапарова, 28 лет, просит 200000 тенге на 6 месяцев."
+    expect: {decision: need_docs}
+  - id: ask-03
+    slice: need_docs
+    text: "Нурлан Абдиров, 40 лет, доход 500000 тенге в месяц, хочет кредит на 24 месяца."
+    expect: {decision: need_docs}
+  - id: ask-04
+    slice: need_docs
+    text: "Динара Жумабаева, 45 лет, доход 260000 тенге в месяц, нужно 600000 тенге."
+    expect: {decision: need_docs}
+  - id: ask-05
+    slice: need_docs
+    text: "Серик Алиев, ИИН 850314300512, хочет взять кредит."
+    expect: {decision: need_docs}
+  - id: ask-06
+    slice: need_docs
+    text: "Мадина Оспанова просит 150000 тенге на 3 месяца."
+    expect: {decision: need_docs}
