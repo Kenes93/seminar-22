@@ -1,5 +1,6 @@
 """Чтение конфигов с диска. Отдельный модуль, чтобы граф не импортировал сервис."""
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -26,9 +27,30 @@ def rollout() -> dict:
     return data
 
 
+def bucket(user: str, number: str) -> int:
+    """Корзина пользователя от 0 до 99 для этого релиза.
+
+    sha256, а не встроенный hash(): тот солится при каждом запуске, и после
+    перезапуска сервиса человек уехал бы на другой релиз. Номер релиза внутри
+    хэша нужен, чтобы каждый новый выкат первыми получали разные люди, а не
+    одни и те же подопытные.
+    """
+    h = hashlib.sha256(f"{user}{number}".encode("utf-8")).hexdigest()
+    return int(h, 16) % 100
+
+
 def release(user: str = "") -> dict:
-    """Релиз для этого пользователя. Пока всем один: выкат появится в задании 3."""
-    return load_release(str(rollout()["stable"]))
+    """Релиз для этого пользователя: новый, если он попал в выкат, иначе основной.
+
+    Сравнение строгое, bucket < percent. При percent: 0 в выкат не попадает
+    никто, и откат — это правка одной цифры в файле, без перезапуска.
+    """
+    r = rollout()
+    number = str(r.get("candidate") or "")
+    percent = int(r.get("percent") or 0)
+    if number and bucket(user, number) < percent:
+        return load_release(number)
+    return load_release(str(r["stable"]))
 
 
 def prompt_of(r: dict) -> str:

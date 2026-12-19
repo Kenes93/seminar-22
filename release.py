@@ -115,8 +115,50 @@ def verify(number: str) -> dict:
     return r
 
 
+def rollout_problems() -> list[str]:
+    """Претензии к config/rollout.yaml: файл выката правят руками и без ревью.
+
+    Проверяется здесь, а не в сервисе: опечатка в номере релиза должна краснеть
+    в CI, до выката, а не выясняться отказом старта у дежурного ночью.
+    """
+    path = ROOT / "config" / "rollout.yaml"
+    if not path.is_file():
+        return ["нет config/rollout.yaml: непонятно, что выкачено"]
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as e:
+        return [f"config/rollout.yaml не читается: {e}"]
+
+    bad = []
+    stable = str(data.get("stable") or "")
+    number = str(data.get("candidate") or "")
+    if not stable:
+        bad.append("stable пуст: основной релиз обязателен")
+    for name, value in (("stable", stable), ("candidate", number)):
+        if value and not (RELEASES / f"{value}.yaml").is_file():
+            bad.append(f"{name} '{value}': такого релиза нет в releases/")
+
+    percent = data.get("percent", 0)
+    if not isinstance(percent, int) or isinstance(percent, bool):
+        bad.append(f"percent '{percent}': нужно целое число процентов")
+    elif not 0 <= percent <= 100:
+        bad.append(f"percent {percent}: вне диапазона 0–100")
+
+    # Правило остановки пишут ДО выпуска, иначе порог подгоняют под результат.
+    if number:
+        stop = data.get("stop")
+        if not isinstance(stop, dict):
+            bad.append("есть candidate, но нет правила stop: "
+                       "по чему тогда откатывать")
+        else:
+            for key in ("min_requests", "max_error_rate", "max_worse_than_stable"):
+                if stop.get(key) is None:
+                    bad.append(f"в правиле stop не заполнено {key}")
+    return bad
+
+
 def check() -> int:
-    """Проверить каждый файл в releases/. Код выхода: 0 — всё в порядке, 1 — нет."""
+    """Проверить каждый файл в releases/ и файл выката. 0 — порядок, 1 — нет."""
     if not RELEASES.is_dir():
         print(f"нет папки {RELEASES.name}/: релизов не найдено")
         return 1
@@ -139,6 +181,15 @@ def check() -> int:
                 print(f"    {line}")
         else:
             print(f"[v] {path.name}")
+
+    flaws = rollout_problems()
+    if flaws:
+        broken += 1
+        print("[x] config/rollout.yaml")
+        for line in flaws:
+            print(f"    {line}")
+    else:
+        print("[v] config/rollout.yaml")
 
     print(f"релизов: {len(files)}, с ошибками: {broken}")
     return 1 if broken else 0
