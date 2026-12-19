@@ -131,12 +131,22 @@ def main(argv=None) -> int:
     p.add_argument("--client", default="evals-bot",
                    help="клиент из policy.yaml; mfo-almaty — прогон на локальной модели")
     p.add_argument("--runs", type=int, default=0, help="прогонов на случай")
+    p.add_argument("--only", default="",
+                   help="номера случаев через запятую: гонять только их")
     p.add_argument("--pace", type=float, default=float(os.getenv("EVALS_PACE", "10")),
                    help="пауза перед вызовом, секунд; 0 — для локальной модели")
     a = p.parse_args(argv)
 
     spec = yaml.safe_load(CASES.read_text(encoding="utf-8"))
     cases, thresholds = spec["cases"], spec["thresholds"]
+    if a.only:
+        # Отдельный случай гоняют, когда проверяют исправление: полный набор
+        # стоит сорок запросов, а у провайдера их сто в сутки.
+        want = {s.strip() for s in a.only.split(",") if s.strip()}
+        cases = [c for c in cases if c["id"] in want]
+        missing = want - {c["id"] for c in cases}
+        if missing:
+            raise SystemExit(f"в наборе нет случаев: {', '.join(sorted(missing))}")
     runs = a.runs or int(spec.get("runs", 2))
 
     rel = releases.verify(number(a.release))
