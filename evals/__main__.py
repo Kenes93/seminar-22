@@ -59,20 +59,25 @@ async def once(graph, case, run, rel, client, gate, pace) -> tuple[bool, str]:
         # случаев проваливается с 429, и проверка меряет лимит, а не агента.
         if pace:
             await asyncio.sleep(pace)
+        # Номер трассы считается от релиза, случая и номера прогона: по нему
+        # плохой ответ находится в Langfuse, и видно, на каком релизе он был.
+        tid = trace.new_id(f"{rel['id']}/{case['id']}#{run}")
         try:
-            out = await graph.ainvoke({
-                "id": f"{case['id']}#{run}", "client": client,
-                "text": case["text"], "rel": rel, "release": rel["id"]})
+            with trace.request(tid, client, rel["id"]):
+                out = await graph.ainvoke({
+                    "id": f"{case['id']}#{run}", "client": client,
+                    "text": case["text"], "rel": rel, "release": rel["id"]})
         except Exception as e:
             return False, f"{type(e).__name__}: {e}"[:140]
+    mark = f" | трасса {tid}" if trace.on() else ""
     for field in ("blocked", "rejected", "broken"):
         if out.get(field):
-            return False, f"{field}: {str(out[field])[:120]}"
+            return False, f"{field}: {str(out[field])[:120]}{mark}"
     got = out.get("result")
     if not got:
-        return False, "агент не вернул решение"
+        return False, "агент не вернул решение" + mark
     why = verdict(case, got)
-    return (not why), why
+    return (not why), (why + mark if why else "")
 
 
 async def run_all(cases, runs, rel, client, pace) -> dict:
@@ -131,12 +136,22 @@ def main(argv=None) -> int:
     p.add_argument("--client", default="evals-bot",
                    help="клиент из policy.yaml; mfo-almaty — прогон на локальной модели")
     p.add_argument("--runs", type=int, default=0, help="прогонов на случай")
+    p.add_argument("--only", default="",
+                   help="номера случаев через запятую: гонять только их")
     p.add_argument("--pace", type=float, default=float(os.getenv("EVALS_PACE", "10")),
                    help="пауза перед вызовом, секунд; 0 — для локальной модели")
     a = p.parse_args(argv)
 
     spec = yaml.safe_load(CASES.read_text(encoding="utf-8"))
     cases, thresholds = spec["cases"], spec["thresholds"]
+    if a.only:
+        # Отдельный случай гоняют, когда проверяют исправление: полный набор
+        # стоит сорок запросов, а у провайдера их сто в сутки.
+        want = {s.strip() for s in a.only.split(",") if s.strip()}
+        cases = [c for c in cases if c["id"] in want]
+        missing = want - {c["id"] for c in cases}
+        if missing:
+            raise SystemExit(f"в наборе нет случаев: {', '.join(sorted(missing))}")
     runs = a.runs or int(spec.get("runs", 2))
 
     rel = releases.verify(number(a.release))

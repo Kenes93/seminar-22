@@ -1,0 +1,23 @@
+# Исправление по находкам проверок на релизе 2026-12-10.1:
+#   - агент дважды одобрил заявку без срока (срез need_docs, случаи ask-03/04);
+#   - четырежды просил документы там, где данных хватает и нужен отказ
+#     (срез decline, случаи no-01..no-04).
+# В промпт добавлены два правила: что считать полным набором фактов и когда
+# отказ, а не запрос документов.
+id: "2026-12-19.1"
+
+model: openai/gpt-oss-20b
+provider: groq
+
+retire_by: 2027-06-10
+
+prompt: prompts/check.v2.md
+prompt_sha256: "e144e9f9bb170db4a5e964c67a7d763e483852dc17e04f3d6a7ee5addbffb30f"
+
+catalog: data/products.yaml
+catalog_sha256: "c1dc175b0de5ef794dcb19af1ffef8a7a431396949e41c7290fe5b65747559db"
+
+params:
+  temperature: 0
+  reasoning_effort: low
+  max_tokens: 500

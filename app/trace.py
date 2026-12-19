@@ -25,6 +25,16 @@ def on() -> bool:
     return bool(os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"))
 
 
+def content() -> bool:
+    """Писать ли в трассу заявку и ответ.
+
+    Только в прогонах проверок: там заявки выдуманы, настоящих ИИН и
+    доходов в них нет. В боевых обращениях содержимое не уезжает за
+    границу ни при каких настройках — см. app.policy.no_tracing.
+    """
+    return os.getenv("LANGFUSE_TRACING_ENVIRONMENT", "") == "evals"
+
+
 def new_id(seed: str | None = None) -> str:
     """Id обращения он же id трассы: по id из ответа трасса находится в Langfuse.
 

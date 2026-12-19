@@ -73,6 +73,16 @@ def tuning(name: str, p: dict, rel: dict) -> tuple[str, str, dict]:
     return p["model"], str(p.get("reasoning_effort", "none")), params
 
 
+def body(messages, answer: str | None) -> dict:
+    """Заявка и ответ для трассы — или пусто, если писать их нельзя."""
+    if not trace.content():
+        return {}
+    out = {"input": messages}
+    if answer is not None:
+        out["output"] = answer
+    return out
+
+
 def used(r) -> dict:
     """Токены из ответа провайдера. Имена полей — те, что ждёт Langfuse."""
     u = getattr(r, "usage", None)
@@ -108,6 +118,8 @@ async def shoot(client, gen, id, name, p, rel, prompt, model, effort,
                 params, attempt, shot, timeout) -> dict:
     """Сам запрос внутри наблюдения. Вынесен, чтобы не держать весь вызов
     в одном блоке with: так видно, что в трассу пишется на каждом исходе."""
+    messages = [{"role": "system", "content": prompt_of(rel)},
+                {"role": "user", "content": prompt}]
     try:
         r = await client.chat.completions.create(
             model=model,
@@ -116,14 +128,14 @@ async def shoot(client, gen, id, name, p, rel, prompt, model, effort,
             reasoning_effort=effort,
             response_format={"type": "json_schema", "json_schema": {
                 "name": "decision", "strict": True, "schema": RESULT_SCHEMA}},
-            messages=[{"role": "system", "content": prompt_of(rel)},
-                      {"role": "user", "content": prompt}],
+            messages=messages,
         )
     except Exception as e:
         gen.update(level="ERROR", status_message=f"{type(e).__name__}: {e}"[:500],
                    metadata={"provider": name, "region": p["region"],
                              "attempt": attempt, "shot": shot,
-                             "transient": transient(e)})
+                             "transient": transient(e)},
+                   **body(messages, None))
         journal.write(id, "llm", type(e).__name__, provider=name,
                       region=p["region"], release=rel.get("id"), model=model,
                       attempt=attempt, shot=shot,
@@ -144,7 +156,8 @@ async def shoot(client, gen, id, name, p, rel, prompt, model, effort,
                    status_message="ответ обрезан по max_tokens",
                    metadata={"finish_reason": choice.finish_reason,
                              "provider": name, "region": p["region"],
-                             "max_tokens": params.get("max_tokens")})
+                             "max_tokens": params.get("max_tokens")},
+                   **body(messages, choice.message.content))
         journal.write(id, "llm", "truncated", provider=name,
                       region=p["region"], release=rel.get("id"), model=model,
                       attempt=attempt, shot=shot)
@@ -156,7 +169,8 @@ async def shoot(client, gen, id, name, p, rel, prompt, model, effort,
                                        spent.get("output_tokens", 0)),
                metadata={"finish_reason": choice.finish_reason,
                          "provider": name, "region": p["region"],
-                         "attempt": attempt, "shot": shot})
+                         "attempt": attempt, "shot": shot},
+               **body(messages, choice.message.content))
     journal.write(id, "llm", "ok", provider=name, region=p["region"],
                   release=rel.get("id"), model=r.model, attempt=attempt,
                   shot=shot, tokens=r.usage.total_tokens)
