@@ -59,20 +59,25 @@ async def once(graph, case, run, rel, client, gate, pace) -> tuple[bool, str]:
         # случаев проваливается с 429, и проверка меряет лимит, а не агента.
         if pace:
             await asyncio.sleep(pace)
+        # Номер трассы считается от релиза, случая и номера прогона: по нему
+        # плохой ответ находится в Langfuse, и видно, на каком релизе он был.
+        tid = trace.new_id(f"{rel['id']}/{case['id']}#{run}")
         try:
-            out = await graph.ainvoke({
-                "id": f"{case['id']}#{run}", "client": client,
-                "text": case["text"], "rel": rel, "release": rel["id"]})
+            with trace.request(tid, client, rel["id"]):
+                out = await graph.ainvoke({
+                    "id": f"{case['id']}#{run}", "client": client,
+                    "text": case["text"], "rel": rel, "release": rel["id"]})
         except Exception as e:
             return False, f"{type(e).__name__}: {e}"[:140]
+    mark = f" | трасса {tid}" if trace.on() else ""
     for field in ("blocked", "rejected", "broken"):
         if out.get(field):
-            return False, f"{field}: {str(out[field])[:120]}"
+            return False, f"{field}: {str(out[field])[:120]}{mark}"
     got = out.get("result")
     if not got:
-        return False, "агент не вернул решение"
+        return False, "агент не вернул решение" + mark
     why = verdict(case, got)
-    return (not why), why
+    return (not why), (why + mark if why else "")
 
 
 async def run_all(cases, runs, rel, client, pace) -> dict:
