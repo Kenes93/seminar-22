@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 import release
 from app import journal, policy, trace, worker
-from app.config import providers, release as release_for, rollout
+from app.config import bucket, providers, release as release_for, rollout
 from app.graph import Deadline, Unavailable, build
 from app.llm import Truncated
 
@@ -82,6 +82,26 @@ class Application(BaseModel):
 def health():
     """Жив ли процесс. Модель тут не проверяется: это разные вопросы."""
     return {"status": "ok", "inflight": len(ACTIVE), "limit": MAX_INFLIGHT}
+
+
+@app.get("/route")
+def route(user: str):
+    """Какой релиз получит этот пользователь. Модель не вызывается.
+
+    Нужен, чтобы проверять выкат и откат, не тратя лимит провайдера: тысяча
+    пользователей — это тысяча дешёвых запросов к файлу, а не тысяча вызовов
+    модели. Корзина в ответе показывает, почему человек попал именно сюда.
+    """
+    r = rollout()
+    number = str(r.get("candidate") or "")
+    rel = release_for(user)
+    return {
+        "user": user,
+        "release": rel["id"],
+        "candidate": number,
+        "percent": int(r.get("percent") or 0),
+        "bucket": bucket(user, number) if number else None,
+    }
 
 
 @app.get("/ready")
