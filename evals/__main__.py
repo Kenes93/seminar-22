@@ -7,6 +7,12 @@
 
 import os
 
+# Проверки ходят к шлюзу своим ключом: у них отдельный бюджет. Иначе прогон на
+# сорок вызовов съел бы деньги сервиса, и обращения клиентов встали бы из-за
+# того, что кто-то проверял релиз.
+if os.getenv("EVALS_GATEWAY_KEY"):
+    os.environ["GATEWAY_KEY"] = os.environ["EVALS_GATEWAY_KEY"]
+
 os.environ.setdefault("LANGFUSE_TRACING_ENVIRONMENT", "evals")
 
 import argparse                                        # noqa: E402
