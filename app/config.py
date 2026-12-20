@@ -16,7 +16,15 @@ def providers() -> dict:
     data = yaml.safe_load((CONFIG / "providers.yaml").read_text(encoding="utf-8"))
     if not data or not data.get("providers"):
         raise RuntimeError("config/providers.yaml: нет ни одного провайдера")
-    return data["providers"]
+    out = data["providers"]
+    # Адрес можно переопределить переменной, имя которой указано в самом файле.
+    # Нужно затем, что шлюз в разных местах живёт по разным адресам, а в CI
+    # его нет совсем — и это не повод держать второй конфиг.
+    for p in out.values():
+        name = p.get("base_url_env")
+        if name and os.getenv(name):
+            p["base_url"] = os.environ[name]
+    return out
 
 
 def rollout() -> dict:

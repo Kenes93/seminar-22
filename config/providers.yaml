@@ -8,9 +8,10 @@ providers:
     license: apache-2.0
     reasoning_effort: none       # ollama: иначе ответ уходит в поле reasoning, content пустой
   groq:
-    base_url: https://api.groq.com/openai/v1
+    base_url: http://localhost:8088/v1
     model: openai/gpt-oss-20b
-    key_env: GROQ_API_KEY
+    key_env: GATEWAY_KEY
     region: US
     license: apache-2.0
     reasoning_effort: low        # Groq: как в семинаре 21
+    base_url_env: GATEWAY_URL   

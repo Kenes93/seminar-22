@@ -4,3 +4,4 @@ __pycache__/
 models/
 queue/
 state/
+.env.gateway
